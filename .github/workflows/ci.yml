@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: [14, 15, 16, 17, 18, 19]
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # PGXN's own action installs the requested PostgreSQL from the
+      # pgdg apt repository, creates and starts a dedicated cluster,
+      # and exports PGUSER, PGPORT and PG_CONFIG for later steps, so
+      # no cluster, port or role plumbing is needed here.
+      - uses: pgxn/postgres-action@v0
+        with:
+          version: "${{ matrix.pg }}"
+
+      - run: make PG_CONFIG="$PG_CONFIG"
+      - run: sudo make install PG_CONFIG="$PG_CONFIG"
+      - id: test
+        run: make installcheck PG_CONFIG="$PG_CONFIG"
+
+      # pg_regress writes failing output to regression.diffs; print
+      # it so the log shows what broke without artifact downloads.
+      - name: Show diffs
+        if: failure() && steps.test.outcome == 'failure'
+        run: find . -name regression.diffs -exec cat {} +

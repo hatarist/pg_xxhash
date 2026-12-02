@@ -1,2 +1,8 @@
--- test with example query
-SELECT url, xxh32(url), xxh64(url), xxh3_64(url), xxh128(url) FROM (SELECT 'https://example.com' AS url) x;
+-- Basic vectors from the project README.
+SELECT xxh32('https://example.com') AS xxh32,
+       xxh64('https://example.com') AS xxh64,
+       xxh3_64('https://example.com') AS xxh3_64,
+       xxh128('https://example.com') AS xxh128;
+
+-- xxh128 is an alias for xxh3_128.
+SELECT xxh128('abc') = xxh3_128('abc') AS alias_same;

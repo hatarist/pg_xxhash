@@ -1,14 +1,14 @@
 {
     "name": "pg_xxhash",
     "abstract": "PostgreSQL xxHash",
-    "description": "pg_xxhash implements fast xxhash hash calculation",
-    "version": "0.0.1",
+    "description": "pg_xxhash implements fast xxhash hash calculation for PostgreSQL, including XXH32, XXH64, XXH3-64 and XXH3-128",
+    "version": "0.1.0",
     "maintainer": "hatarist <hatarist@gmail.com>",
     "license": "mit",
     "provides": {
         "pg_xxhash": {
-            "file": "xxhash--0.0.1.sql",
-            "version": "0.0.1"
+            "file": "xxhash--0.1.0.sql",
+            "version": "0.1.0"
         }
     },
     "resources": {

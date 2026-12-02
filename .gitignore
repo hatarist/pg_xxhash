@@ -1,2 +1,8 @@
 *.o
 *.so
+*.bc
+*.d
+results/
+regression.diffs
+regression.out
+log/

@@ -1,0 +1,35 @@
+\set VERBOSITY terse
+-- Empty input.
+SELECT xxh32('') AS xxh32,
+       xxh64('') AS xxh64,
+       xxh3_64('') AS xxh3_64,
+       xxh128('') AS xxh128;
+  xxh32   |      xxh64       |     xxh3_64      |              xxh128              
+----------+------------------+------------------+----------------------------------
+ 02cc5d05 | ef46db3751d8e999 | 2d06800538d394c2 | 99aa06d3014798d86001c324468d497f
+(1 row)
+
+-- NULL input returns NULL (STRICT functions).
+SELECT xxh32(NULL) IS NULL AS xxh32_null,
+       xxh64(NULL) IS NULL AS xxh64_null,
+       xxh3_64(NULL) IS NULL AS xxh3_64_null,
+       xxh128(NULL) IS NULL AS xxh128_null;
+ xxh32_null | xxh64_null | xxh3_64_null | xxh128_null 
+------------+------------+--------------+-------------
+ t          | t          | t            | t
+(1 row)
+
+-- A single NUL byte (only representable as bytea).
+SELECT xxh3_64(decode('00', 'hex')) AS nul_hash;
+     nul_hash     
+------------------
+ c44bdff4074eecdb
+(1 row)
+
+-- 1 MiB of input.
+SELECT xxh3_64(repeat('a', 1048576)) AS long_hash;
+    long_hash     
+------------------
+ c9b8a70a3f30f7b1
+(1 row)
+

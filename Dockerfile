@@ -1,4 +1,4 @@
-ARG BASE_IMAGE=postgres:17-alpine
+ARG BASE_IMAGE=postgres:19-alpine
 
 ## Custom Alpine Postgres docker file with custom extensions
 FROM ${BASE_IMAGE} as builder
