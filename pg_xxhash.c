@@ -1,161 +1,374 @@
+/*
+ * pg_xxhash.c
+ *    xxHash functions for PostgreSQL.
+ *
+ * Copyright (c) 2021-2022 Igor Hatarist
+ *
+ * The bundled xxHash implementation (xxhash.h) is BSD-2-Clause.
+ * See the license header in xxhash.h.
+ */
+
 #include "postgres.h"
-#include <stdio.h>
+
+#include <stdint.h>
 #include <string.h>
+
 #include "fmgr.h"
 
-#include "libpq/pqformat.h"
-#include "utils/builtins.h"
+/* varatt.h was split out of postgres.h in PostgreSQL 16. */
+#if PG_VERSION_NUM >= 160000
+#include "varatt.h"
+#endif
 
+/* Bundle the whole xxHash implementation into this file so the
+ * extension needs no external libxxhash at runtime. */
 #define XXH_INLINE_ALL
 #include "xxhash.h"
-#include "xsum_config.h"
-
-#include "pg_xxhash.h"
 
 PG_MODULE_MAGIC;
 
 
-/* xxhash, 32-bit */
+/*
+ * Return the payload of argument `argno` as raw bytes.
+ *
+ * Both text and bytea use the varlena representation, so one helper serves
+ * all SQL overloads. Hashing a text value hashes its bytes in the server
+ * encoding; hashing a bytea value hashes the binary value unchanged.
+ */
+static const void *
+pg_xxh_data(FunctionCallInfo fcinfo, int argno, size_t *len)
+{
+    struct varlena *value = PG_GETARG_VARLENA_PP(argno);
+
+    *len = (size_t) VARSIZE_ANY_EXHDR(value);
+    return VARDATA_ANY(value);
+}
+
+static uint32_t
+pg_xxh_seed32(FunctionCallInfo fcinfo, int argno)
+{
+    int64 seed = PG_GETARG_INT64(argno);
+
+    if (seed < 0 || seed > (int64) UINT32_MAX)
+        ereport(ERROR,
+                (errcode(ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE),
+                 errmsg("xxh32 seed must be between 0 and %u",
+                        (unsigned) UINT32_MAX)));
+    return (uint32_t) seed;
+}
+
+static uint64_t
+pg_xxh_seed64(FunctionCallInfo fcinfo, int argno)
+{
+    return (uint64_t) PG_GETARG_INT64(argno);
+}
+
+static const void *
+pg_xxh_secret(FunctionCallInfo fcinfo, int argno, size_t *len)
+{
+    const void *secret = pg_xxh_data(fcinfo, argno, len);
+
+    if (*len < XXH3_SECRET_SIZE_MIN)
+        ereport(ERROR,
+                (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                 errmsg("xxhash secret must be at least %d bytes",
+                        XXH3_SECRET_SIZE_MIN)));
+    return secret;
+}
+
+static text *
+pg_xxh_hex(const unsigned char *digest, size_t digest_len)
+{
+    static const char hex[] = "0123456789abcdef";
+    text *result;
+    char *out;
+    size_t i;
+
+    result = (text *) palloc(VARHDRSZ + digest_len * 2);
+    SET_VARSIZE(result, VARHDRSZ + digest_len * 2);
+    out = VARDATA(result);
+
+    for (i = 0; i < digest_len; i++)
+    {
+        out[i * 2] = hex[digest[i] >> 4];
+        out[i * 2 + 1] = hex[digest[i] & 0x0f];
+    }
+    return result;
+}
+
+static bytea *
+pg_xxh_bytea(const unsigned char *digest, size_t digest_len)
+{
+    bytea *result = (bytea *) palloc(VARHDRSZ + digest_len);
+
+    SET_VARSIZE(result, VARHDRSZ + digest_len);
+    memcpy(VARDATA(result), digest, digest_len);
+    return result;
+}
+
+
+/* XXH32 */
 
 PG_FUNCTION_INFO_V1(pg_xxh32);
 
-Datum pg_xxh32(PG_FUNCTION_ARGS) {
-    char *result = malloc(8);
+Datum
+pg_xxh32(PG_FUNCTION_ARGS)
+{
+    const void *data;
+    size_t len;
+    uint32_t seed = 0;
+    XXH32_hash_t hash;
+    XXH32_canonical_t canonical;
 
-    char *input;
-    input = text_to_cstring(PG_GETARG_TEXT_P(0));
+    data = pg_xxh_data(fcinfo, 0, &len);
+    if (PG_NARGS() > 1)
+        seed = pg_xxh_seed32(fcinfo, 1);
 
-    XXH32_hash_t const h = XXH32(input, strlen(input), 0);
-    sprintf(result, "%08x", (unsigned)h);
-
-    PG_RETURN_VARCHAR_P(cstring_to_text(result));
+    hash = XXH32(data, len, seed);
+    XXH32_canonicalFromHash(&canonical, hash);
+    PG_RETURN_VARCHAR_P(pg_xxh_hex(canonical.digest,
+                                   sizeof(canonical.digest)));
 }
-
 
 PG_FUNCTION_INFO_V1(pg_xxh32b);
 
-Datum pg_xxh32b(PG_FUNCTION_ARGS) {
-    char *input;
-    input = text_to_cstring(PG_GETARG_TEXT_P(0));
+Datum
+pg_xxh32b(PG_FUNCTION_ARGS)
+{
+    const void *data;
+    size_t len;
+    uint32_t seed = 0;
+    XXH32_hash_t hash;
+    XXH32_canonical_t canonical;
 
-    XXH32_hash_t const h = XXH32(input, strlen(input), 0);
-    StringInfoData buf;
+    data = pg_xxh_data(fcinfo, 0, &len);
+    if (PG_NARGS() > 1)
+        seed = pg_xxh_seed32(fcinfo, 1);
 
-    pq_begintypsend(&buf);
-    pq_sendint32(&buf, (unsigned)h);
-    PG_RETURN_BYTEA_P(pq_endtypsend(&buf));
+    hash = XXH32(data, len, seed);
+    XXH32_canonicalFromHash(&canonical, hash);
+    PG_RETURN_BYTEA_P(pg_xxh_bytea(canonical.digest,
+                                   sizeof(canonical.digest)));
 }
 
 
-/* xxhash, 64-bit */
+/* XXH64 */
 
 PG_FUNCTION_INFO_V1(pg_xxh64);
 
-Datum pg_xxh64(PG_FUNCTION_ARGS) {
-    char *result = malloc(16);
+Datum
+pg_xxh64(PG_FUNCTION_ARGS)
+{
+    const void *data;
+    size_t len;
+    uint64_t seed = 0;
+    XXH64_hash_t hash;
+    XXH64_canonical_t canonical;
 
-    char *input;
-    input = text_to_cstring(PG_GETARG_TEXT_P(0));
+    data = pg_xxh_data(fcinfo, 0, &len);
+    if (PG_NARGS() > 1)
+        seed = pg_xxh_seed64(fcinfo, 1);
 
-    XXH64_hash_t const h = XXH64(input, strlen(input), 0);
-    sprintf(result, "%08x%08x", (unsigned)(h >> 32), (unsigned)h);
-
-    PG_RETURN_VARCHAR_P(cstring_to_text(result));
+    hash = XXH64(data, len, seed);
+    XXH64_canonicalFromHash(&canonical, hash);
+    PG_RETURN_VARCHAR_P(pg_xxh_hex(canonical.digest,
+                                   sizeof(canonical.digest)));
 }
-
 
 PG_FUNCTION_INFO_V1(pg_xxh64b);
 
-Datum pg_xxh64b(PG_FUNCTION_ARGS) {
-    char *input;
-    input = text_to_cstring(PG_GETARG_TEXT_P(0));
+Datum
+pg_xxh64b(PG_FUNCTION_ARGS)
+{
+    const void *data;
+    size_t len;
+    uint64_t seed = 0;
+    XXH64_hash_t hash;
+    XXH64_canonical_t canonical;
 
-    XXH64_hash_t const h = XXH64(input, strlen(input), 0);
-    StringInfoData buf;
+    data = pg_xxh_data(fcinfo, 0, &len);
+    if (PG_NARGS() > 1)
+        seed = pg_xxh_seed64(fcinfo, 1);
 
-    pq_begintypsend(&buf);
-    pq_sendint32(&buf, (unsigned)(h >> 32));
-    pq_sendint32(&buf, (unsigned)h);
-    PG_RETURN_BYTEA_P(pq_endtypsend(&buf));
+    hash = XXH64(data, len, seed);
+    XXH64_canonicalFromHash(&canonical, hash);
+    PG_RETURN_BYTEA_P(pg_xxh_bytea(canonical.digest,
+                                   sizeof(canonical.digest)));
 }
 
 
-/* xxhash3, 64-bit */
+/* XXH3-64 */
 
 PG_FUNCTION_INFO_V1(pg_xxh3_64);
 
-Datum pg_xxh3_64(PG_FUNCTION_ARGS) {
-    char *result = malloc(16);
+Datum
+pg_xxh3_64(PG_FUNCTION_ARGS)
+{
+    const void *data;
+    size_t len;
+    uint64_t seed = 0;
+    XXH64_hash_t hash;
+    XXH64_canonical_t canonical;
 
-    char *input;
-    input = text_to_cstring(PG_GETARG_TEXT_P(0));
+    data = pg_xxh_data(fcinfo, 0, &len);
+    if (PG_NARGS() > 1)
+        seed = pg_xxh_seed64(fcinfo, 1);
 
-    XXH64_hash_t const h = XXH3_64bits(input, strlen(input));
-    sprintf(result, "%08x%08x", (unsigned)(h >> 32), (unsigned)h);
-
-    PG_RETURN_VARCHAR_P(cstring_to_text(result));
+    hash = XXH3_64bits_withSeed(data, len, seed);
+    XXH64_canonicalFromHash(&canonical, hash);
+    PG_RETURN_VARCHAR_P(pg_xxh_hex(canonical.digest,
+                                   sizeof(canonical.digest)));
 }
-
 
 PG_FUNCTION_INFO_V1(pg_xxh3_64b);
 
-Datum pg_xxh3_64b(PG_FUNCTION_ARGS) {
-    char *input;
-    input = text_to_cstring(PG_GETARG_TEXT_P(0));
+Datum
+pg_xxh3_64b(PG_FUNCTION_ARGS)
+{
+    const void *data;
+    size_t len;
+    uint64_t seed = 0;
+    XXH64_hash_t hash;
+    XXH64_canonical_t canonical;
 
-    XXH64_hash_t const h = XXH3_64bits(input, strlen(input));
-    StringInfoData buf;
+    data = pg_xxh_data(fcinfo, 0, &len);
+    if (PG_NARGS() > 1)
+        seed = pg_xxh_seed64(fcinfo, 1);
 
-    pq_begintypsend(&buf);
-    pq_sendint32(&buf, (unsigned)(h >> 32));
-    pq_sendint32(&buf, (unsigned)h);
-    PG_RETURN_BYTEA_P(pq_endtypsend(&buf));
+    hash = XXH3_64bits_withSeed(data, len, seed);
+    XXH64_canonicalFromHash(&canonical, hash);
+    PG_RETURN_BYTEA_P(pg_xxh_bytea(canonical.digest,
+                                   sizeof(canonical.digest)));
 }
 
 
-/* xxhash3, 128-bit */
+/* XXH3-128 */
 
 PG_FUNCTION_INFO_V1(pg_xxh3_128);
 
-Datum pg_xxh3_128(PG_FUNCTION_ARGS) {
-    char *result = malloc(32);
+Datum
+pg_xxh3_128(PG_FUNCTION_ARGS)
+{
+    const void *data;
+    size_t len;
+    uint64_t seed = 0;
+    XXH128_hash_t hash;
+    XXH128_canonical_t canonical;
 
-    char *input;
-    input = text_to_cstring(PG_GETARG_TEXT_P(0));
-    
-    XXH128_hash_t const h = XXH3_128bits(input, strlen(input));
-    XXH128_canonical_t hcbe128;
-    (void)XXH128_canonicalFromHash(&hcbe128, h);
-    
-    const XSUM_U8* const p = (const XSUM_U8*) &hcbe128;
-    sprintf(
-        result,
-        "%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x",
-        p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11], p[12], p[13], p[14], p[15]
-    );
-    
-    PG_RETURN_VARCHAR_P(cstring_to_text(result));
+    data = pg_xxh_data(fcinfo, 0, &len);
+    if (PG_NARGS() > 1)
+        seed = pg_xxh_seed64(fcinfo, 1);
+
+    hash = XXH3_128bits_withSeed(data, len, seed);
+    XXH128_canonicalFromHash(&canonical, hash);
+    PG_RETURN_VARCHAR_P(pg_xxh_hex(canonical.digest,
+                                   sizeof(canonical.digest)));
 }
-
 
 PG_FUNCTION_INFO_V1(pg_xxh3_128b);
 
-Datum pg_xxh3_128b(PG_FUNCTION_ARGS) {
-    char *input;
-    input = text_to_cstring(PG_GETARG_TEXT_P(0));
-    
-    XXH128_hash_t const h = XXH3_128bits(input, strlen(input));
-    XXH128_canonical_t hcbe128;
-    (void)XXH128_canonicalFromHash(&hcbe128, h);
-    
-    // const XSUM_U32* const p = (const XSUM_U32*) &hcbe128;
-    const XSUM_U32* const p = (const XSUM_U32*) &h;
-    StringInfoData buf;
-    
-    pq_begintypsend(&buf);
-    pq_sendint32(&buf, (unsigned)p[3]);
-    pq_sendint32(&buf, (unsigned)p[2]);
-    pq_sendint32(&buf, (unsigned)p[1]);
-    pq_sendint32(&buf, (unsigned)p[0]);
-    PG_RETURN_BYTEA_P(pq_endtypsend(&buf));
+Datum
+pg_xxh3_128b(PG_FUNCTION_ARGS)
+{
+    const void *data;
+    size_t len;
+    uint64_t seed = 0;
+    XXH128_hash_t hash;
+    XXH128_canonical_t canonical;
+
+    data = pg_xxh_data(fcinfo, 0, &len);
+    if (PG_NARGS() > 1)
+        seed = pg_xxh_seed64(fcinfo, 1);
+
+    hash = XXH3_128bits_withSeed(data, len, seed);
+    XXH128_canonicalFromHash(&canonical, hash);
+    PG_RETURN_BYTEA_P(pg_xxh_bytea(canonical.digest,
+                                   sizeof(canonical.digest)));
+}
+
+
+/* XXH3 with a custom secret */
+
+PG_FUNCTION_INFO_V1(pg_xxh3_64_secret);
+
+Datum
+pg_xxh3_64_secret(PG_FUNCTION_ARGS)
+{
+    const void *data;
+    const void *secret;
+    size_t len;
+    size_t secret_len;
+    XXH64_hash_t hash;
+    XXH64_canonical_t canonical;
+
+    data = pg_xxh_data(fcinfo, 0, &len);
+    secret = pg_xxh_secret(fcinfo, 1, &secret_len);
+
+    hash = XXH3_64bits_withSecret(data, len, secret, secret_len);
+    XXH64_canonicalFromHash(&canonical, hash);
+    PG_RETURN_VARCHAR_P(pg_xxh_hex(canonical.digest,
+                                   sizeof(canonical.digest)));
+}
+
+PG_FUNCTION_INFO_V1(pg_xxh3_64b_secret);
+
+Datum
+pg_xxh3_64b_secret(PG_FUNCTION_ARGS)
+{
+    const void *data;
+    const void *secret;
+    size_t len;
+    size_t secret_len;
+    XXH64_hash_t hash;
+    XXH64_canonical_t canonical;
+
+    data = pg_xxh_data(fcinfo, 0, &len);
+    secret = pg_xxh_secret(fcinfo, 1, &secret_len);
+
+    hash = XXH3_64bits_withSecret(data, len, secret, secret_len);
+    XXH64_canonicalFromHash(&canonical, hash);
+    PG_RETURN_BYTEA_P(pg_xxh_bytea(canonical.digest,
+                                   sizeof(canonical.digest)));
+}
+
+PG_FUNCTION_INFO_V1(pg_xxh3_128_secret);
+
+Datum
+pg_xxh3_128_secret(PG_FUNCTION_ARGS)
+{
+    const void *data;
+    const void *secret;
+    size_t len;
+    size_t secret_len;
+    XXH128_hash_t hash;
+    XXH128_canonical_t canonical;
+
+    data = pg_xxh_data(fcinfo, 0, &len);
+    secret = pg_xxh_secret(fcinfo, 1, &secret_len);
+
+    hash = XXH3_128bits_withSecret(data, len, secret, secret_len);
+    XXH128_canonicalFromHash(&canonical, hash);
+    PG_RETURN_VARCHAR_P(pg_xxh_hex(canonical.digest,
+                                   sizeof(canonical.digest)));
+}
+
+PG_FUNCTION_INFO_V1(pg_xxh3_128b_secret);
+
+Datum
+pg_xxh3_128b_secret(PG_FUNCTION_ARGS)
+{
+    const void *data;
+    const void *secret;
+    size_t len;
+    size_t secret_len;
+    XXH128_hash_t hash;
+    XXH128_canonical_t canonical;
+
+    data = pg_xxh_data(fcinfo, 0, &len);
+    secret = pg_xxh_secret(fcinfo, 1, &secret_len);
+
+    hash = XXH3_128bits_withSecret(data, len, secret, secret_len);
+    XXH128_canonicalFromHash(&canonical, hash);
+    PG_RETURN_BYTEA_P(pg_xxh_bytea(canonical.digest,
+                                   sizeof(canonical.digest)));
 }

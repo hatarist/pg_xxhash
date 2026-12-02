@@ -1,0 +1,27 @@
+-- For ASCII data, text and bytea inputs hash the same bytes.
+SELECT xxh32('abc'::bytea) = xxh32('abc') AS xxh32_same,
+       xxh64('abc'::bytea) = xxh64('abc') AS xxh64_same,
+       xxh3_64('abc'::bytea) = xxh3_64('abc') AS xxh3_64_same,
+       xxh128('abc'::bytea) = xxh128('abc') AS xxh128_same;
+ xxh32_same | xxh64_same | xxh3_64_same | xxh128_same 
+------------+------------+--------------+-------------
+ t          | t          | t            | t
+(1 row)
+
+-- Binary input that is not valid UTF-8.
+SELECT xxh3_64(decode('00ff10', 'hex')) AS binary_hash,
+       encode(xxh3_64b(decode('00ff10', 'hex')), 'hex') AS binary_hash_b;
+   binary_hash    |  binary_hash_b   
+------------------+------------------
+ a4379406eab41d2f | a4379406eab41d2f
+(1 row)
+
+-- Fixed vectors for ASCII input.
+SELECT xxh64('abc') AS xxh64_abc,
+       xxh3_64('abc') AS xxh3_64_abc,
+       xxh128('abc') AS xxh128_abc;
+    xxh64_abc     |   xxh3_64_abc    |            xxh128_abc            
+------------------+------------------+----------------------------------
+ 44bc2cf5ad770999 | 78af5f94892f3950 | 06b05ab6733a618578af5f94892f3950
+(1 row)
+

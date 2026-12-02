@@ -1,19 +1,19 @@
-ARG BASE_IMAGE=postgres:17-alpine
+ARG BASE_IMAGE=postgres:19-alpine3.24
 
 ## Custom Alpine Postgres docker file with custom extensions
 FROM ${BASE_IMAGE} as builder
 
-# Install required dependencies
+# The base image ships the complete PostgreSQL install, including the
+# server headers and PGXS, and was configured --with-llvm. PGXS then
+# also compiles LLVM bitcode for the extension and calls the same
+# clang-21 the server was built with, so mirror the official image's
+# own LLVM packages here. build-base is the ordinary C toolchain.
+# No alpine postgresql-dev is needed: it would install a second,
+# different PostgreSQL under /usr that this build never uses.
 RUN apk --no-cache add \
-    python3 \
-    py3-pip \
-    cmake \
-    make \
-    gcc \
-    g++ \
-    clang19 \
-    llvm19 \
-    postgresql-dev
+    build-base \
+    clang21 \
+    llvm21-dev
 
 COPY . /xxhash
 
@@ -21,22 +21,9 @@ WORKDIR /xxhash
 
 RUN make && make install
 
-## Cleanup to reduce image size
-RUN apk del \
-    python3 \
-    py3-pip \
-    cmake \
-    make \
-    gcc \
-    g++ \
-    clang19 \
-    llvm19 \
-    postgresql-dev \
-    && rm -rf /var/cache/apk/* \
-    && rm -rf /root/.cache \
-    && rm -rf /root/.pgxn \
-    && rm -fr /pyenv \
-    && rm -fr /xxhash
+# The final stage below starts from a clean base image and copies
+# only the installed PostgreSQL files, so nothing cleaned up here
+# could shrink the shipped image.
 
 ## Custom Alpine Postgres docker file with our extensions
 FROM ${BASE_IMAGE}

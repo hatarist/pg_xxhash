@@ -1,2 +1,1 @@
--- ensure the extension loads correctly
-CREATE EXTENSION "xxhash";
+CREATE EXTENSION xxhash;

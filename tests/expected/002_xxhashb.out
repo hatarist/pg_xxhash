@@ -1,6 +1,19 @@
--- test with example query
-SELECT url, xxh32b(url), xxh64b(url), xxh3_64b(url), xxh128b(url) FROM (SELECT 'https://example.com' AS url) x;
-         url         |   xxh32b   |       xxh64b       |      xxh3_64b      |              xxh128b
----------------------+------------+--------------------+--------------------+------------------------------------
- https://example.com | \xba15a4a8 | \xb131752760b48654 | \x9398cc7c078760e6 | \x4879d6aa9d88e9c7a169c008892d4829
+SELECT encode(xxh32b('https://example.com'), 'hex') AS xxh32b,
+       encode(xxh64b('https://example.com'), 'hex') AS xxh64b,
+       encode(xxh3_64b('https://example.com'), 'hex') AS xxh3_64b,
+       encode(xxh128b('https://example.com'), 'hex') AS xxh128b;
+  xxh32b  |      xxh64b      |     xxh3_64b     |             xxh128b              
+----------+------------------+------------------+----------------------------------
+ ba15a4a8 | b131752760b48654 | 9398cc7c078760e6 | 4879d6aa9d88e9c7a169c008892d4829
 (1 row)
+
+-- The canonical bytea output matches the hexadecimal text output.
+SELECT encode(xxh32b('foo'), 'hex') = xxh32('foo') AS canonical32,
+       encode(xxh64b('foo'), 'hex') = xxh64('foo') AS canonical64,
+       encode(xxh3_64b('foo'), 'hex') = xxh3_64('foo') AS canonical3_64,
+       encode(xxh128b('foo'), 'hex') = xxh128('foo') AS canonical128;
+ canonical32 | canonical64 | canonical3_64 | canonical128 
+-------------+-------------+---------------+--------------
+ t           | t           | t             | t
+(1 row)
+
