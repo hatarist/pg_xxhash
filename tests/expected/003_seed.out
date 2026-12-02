@@ -44,6 +44,13 @@ SELECT xxh32('foo', -1);
 ERROR:  xxh32 seed must be between 0 and 4294967295
 SELECT xxh32('foo', 4294967296);
 ERROR:  xxh32 seed must be between 0 and 4294967295
+-- The largest valid seed is still accepted.
+SELECT xxh32('foo', 4294967295) AS xxh32_seed_max;
+ xxh32_seed_max 
+----------------
+ c71b24c7
+(1 row)
+
 -- XXH64 and XXH3 accept the full bigint range as a 64-bit bit pattern.
 SELECT xxh64('foo', -1) <> xxh64('foo', 0) AS xxh64_negative_seed;
  xxh64_negative_seed 

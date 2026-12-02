@@ -1,0 +1,10 @@
+# Allowlist: docker sends only the files listed below to the build
+# daemon; everything else in the working tree stays out of the build
+# context.  When a new file becomes a build input, add it here, or
+# the image build fails with a missing file.
+*
+!pg_xxhash.c
+!xxhash.h
+!Makefile
+!xxhash.control
+!xxhash--*.sql

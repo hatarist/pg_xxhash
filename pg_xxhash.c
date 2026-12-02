@@ -14,17 +14,16 @@
 #include <string.h>
 
 #include "fmgr.h"
-#include "utils/builtins.h"
 
 /* varatt.h was split out of postgres.h in PostgreSQL 16. */
 #if PG_VERSION_NUM >= 160000
 #include "varatt.h"
 #endif
 
+/* Bundle the whole xxHash implementation into this file so the
+ * extension needs no external libxxhash at runtime. */
 #define XXH_INLINE_ALL
 #include "xxhash.h"
-
-#include "pg_xxhash.h"
 
 PG_MODULE_MAGIC;
 

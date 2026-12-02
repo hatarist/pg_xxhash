@@ -16,7 +16,8 @@ storage, or any purpose that requires resistance to attacks.
 
 ## Supported PostgreSQL versions
 
-PostgreSQL 14 to 19. Tested with PostgreSQL 19.0.
+PostgreSQL 14 to 19. The CI matrix builds every version and runs
+the full regression suite on each push.
 
 ## Functions
 
@@ -98,6 +99,15 @@ SELECT encode(xxh3_64b(decode('00ff10', 'hex')), 'hex');
 
 ## Build and test
 
+The Makefile only sets variables and then includes PGXS,
+PostgreSQL's extension build system: every target below comes from
+there, and `make` picks the `pg_config` found first in `PATH`. You
+therefore need a PostgreSQL installation with the server headers and
+PGXS; on Debian and Ubuntu install `postgresql-server-dev-<major>`
+from the PGDG apt repository first (for example
+`postgresql-server-dev-19`). `make installcheck` additionally needs
+a running local PostgreSQL server.
+
 ```sh
 make
 sudo make install
@@ -109,6 +119,15 @@ Use `PG_CONFIG` to select a specific PostgreSQL installation:
 ```sh
 make PG_CONFIG=/usr/lib/postgresql/19/bin/pg_config
 ```
+
+## Docker
+
+- `Dockerfile` builds this repository against `postgres:19-alpine3.24`
+  and installs the extension into the image. The base tag is pinned
+  on purpose: the builder installs the LLVM 21 packages the image's
+  PostgreSQL was built with, and those names change with the Alpine
+  release. Keep to an alpine3.24-based variant when overriding
+  `--build-arg BASE_IMAGE=...`.
 
 ## Performance notes
 

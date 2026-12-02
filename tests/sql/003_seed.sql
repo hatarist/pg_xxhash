@@ -28,5 +28,8 @@ SELECT encode(xxh32b('foo'::bytea, 1), 'hex') AS xxh32b_seed1,
 SELECT xxh32('foo', -1);
 SELECT xxh32('foo', 4294967296);
 
+-- The largest valid seed is still accepted.
+SELECT xxh32('foo', 4294967295) AS xxh32_seed_max;
+
 -- XXH64 and XXH3 accept the full bigint range as a 64-bit bit pattern.
 SELECT xxh64('foo', -1) <> xxh64('foo', 0) AS xxh64_negative_seed;

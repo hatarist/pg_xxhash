@@ -12,6 +12,13 @@ SELECT xxh32(NULL) IS NULL AS xxh32_null,
        xxh3_64(NULL) IS NULL AS xxh3_64_null,
        xxh128(NULL) IS NULL AS xxh128_null;
 
+-- STRICT covers a NULL seed and a NULL secret argument as well.
+SELECT xxh32('foo', NULL) IS NULL AS xxh32_null_seed,
+       xxh64('foo', NULL) IS NULL AS xxh64_null_seed,
+       xxh3_64('foo', NULL) IS NULL AS xxh3_64_null_seed,
+       xxh3_128('foo', NULL) IS NULL AS xxh3_128_null_seed,
+       xxh3_64_secret('foo', NULL) IS NULL AS xxh3_64_null_secret;
+
 -- A single NUL byte (only representable as bytea).
 SELECT xxh3_64(decode('00', 'hex')) AS nul_hash;
 
